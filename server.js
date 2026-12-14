@@ -7,6 +7,7 @@ const PORT = process.env.PORT || 3000;
 const COINS = ["BTC","ETH","SOL","BNB","XRP","DOGE","ADA","LTC","LINK","AVAX","TRX","DOT","NEAR","ATOM","ETC","FIL","APT","ARB","OP","SUI","PEPE","SHIB","TON","UNI","XLM","HBAR","ALGO","VET","SAND","LDO","INJ","TIA","SEI","JUP","PYTH","WLD","FET","RENDER","GRT","IMX","MANA","AXS","GALA","CHZ","FLOW","EGLD","KAVA","THETA","XTZ","EOS","AAVE","MKR","COMP","SNX","CRV","SUSHI","YFI","1INCH","ENS","BAT","ZEC","DASH","XMR","ZIL","RVN","ICX","ONT","QTUM","WAVES","KSM","CELO","ONE","HNT","STX","RUNE","KAS","BLUR","STRK","ZK","ORDI","BOME","WIF","BONK","FLOKI","NEIRO","POPCAT","MEW","TURBO","MEME","NOT","HMSTR","DOGS","CAKE","LUNC","LUNA","GMT","APE","DYDX","GMX","RPL","SSV","EIGEN","ENA","PENDLE","ONDO"];
 
 let bal = 1000, trades = [];
+let settings = { size: 20, minNet: 0.5 }; // V7.1 - changeable from dashboard
 try { if (fs.existsSync('state.json')) { const s = JSON.parse(fs.readFileSync('state.json')); bal = s.bal || 1000; trades = s.trades || []; } } catch(e) {}
 function save(){ try{ fs.writeFileSync('state.json', JSON.stringify({bal,trades})); }catch(e){} }
 function median(a){ const s=[...a].sort((x,y)=>x-y); return s[Math.floor(s.length/2)]; }
@@ -23,8 +24,8 @@ async function scan(){
   try{
     const [bin,byb,okx,ku,bit,mexc,gate] = await Promise.all([getBinance(),getBybit(),getOKX(),getKucoin(),getBitget(),getMEXC(),getGate()]);
     const all = {Binance:bin,Bybit:byb,OKX:okx,KuCoin:ku,Bitget:bit,MEXC:mexc,"Gate.io":gate};
-    const minNet = parseFloat(process.env.MIN_NET || "0.5");
-    const size = parseFloat(process.env.SIZE || "20");
+    const minNet = settings.minNet;
+    const size = settings.size;
     let best = null;
     COINS.forEach(coin=>{
       let prices=[]; for(let ex in all){ if(all[ex][coin]) prices.push({ex,price:all[ex][coin]}); }
@@ -58,7 +59,9 @@ async function scan(){
 }
 scan(); setInterval(scan, 8000);
 
-app.get('/api/status',(req,res)=>res.json({bal,trades,coins:COINS.length,lastLog,serverTime:new Date().toLocaleString(),cooldown:"NONE",version:"V7 Server 100 coins"}));
+app.use(express.json());
+app.get('/api/status',(req,res)=>res.json({bal,trades,coins:COINS.length,lastLog,settings,serverTime:new Date().toLocaleString(),cooldown:"NONE",version:"V7.1 Server 100 coins"}));
+app.post('/api/settings',(req,res)=>{ if(req.body.size) settings.size=parseFloat(req.body.size); if(req.body.minNet) settings.minNet=parseFloat(req.body.minNet); res.json({ok:true,settings}); });
 app.post('/api/reset',(req,res)=>{ bal=1000; trades=[]; save(); res.json({ok:true}); });
 app.use(express.static('.'));
 app.get('/',(req,res)=>res.sendFile(__dirname+'/index.html'));
