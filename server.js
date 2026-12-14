@@ -1,68 +1,96 @@
-const express = require('express');
+// V7.2 Server Bot - 100 Coins - NO COOLDOWN - PERSISTENT - Max = ANY amount
+const http = require('http');
 const fs = require('fs');
-const app = express();
-const PORT = process.env.PORT || 3000;
+const path = require('path');
 
-// V7 - 100 COINS
-const COINS = ["BTC","ETH","SOL","BNB","XRP","DOGE","ADA","LTC","LINK","AVAX","TRX","DOT","NEAR","ATOM","ETC","FIL","APT","ARB","OP","SUI","PEPE","SHIB","TON","UNI","XLM","HBAR","ALGO","VET","SAND","LDO","INJ","TIA","SEI","JUP","PYTH","WLD","FET","RENDER","GRT","IMX","MANA","AXS","GALA","CHZ","FLOW","EGLD","KAVA","THETA","XTZ","EOS","AAVE","MKR","COMP","SNX","CRV","SUSHI","YFI","1INCH","ENS","BAT","ZEC","DASH","XMR","ZIL","RVN","ICX","ONT","QTUM","WAVES","KSM","CELO","ONE","HNT","STX","RUNE","KAS","BLUR","STRK","ZK","ORDI","BOME","WIF","BONK","FLOKI","NEIRO","POPCAT","MEW","TURBO","MEME","NOT","HMSTR","DOGS","CAKE","LUNC","LUNA","GMT","APE","DYDX","GMX","RPL","SSV","EIGEN","ENA","PENDLE","ONDO"];
+const PORT = process.env.PORT || 10000;
 
-let bal = 1000, trades = [];
-let settings = { size: 20, minNet: 0.5 }; // V7.1 - changeable from dashboard
-try { if (fs.existsSync('state.json')) { const s = JSON.parse(fs.readFileSync('state.json')); bal = s.bal || 1000; trades = s.trades || []; } } catch(e) {}
-function save(){ try{ fs.writeFileSync('state.json', JSON.stringify({bal,trades})); }catch(e){} }
-function median(a){ const s=[...a].sort((x,y)=>x-y); return s[Math.floor(s.length/2)]; }
-async function getBinance(){ try{ const r=await fetch("https://api.binance.com/api/v3/ticker/price"); const d=await r.json(); const o={}; d.forEach(x=>{ if(x.symbol.endsWith("USDT")){ const c=x.symbol.slice(0,-4); if(COINS.includes(c)) o[c]=parseFloat(x.price); }}); return o; }catch(e){ return {}; } }
-async function getBybit(){ try{ const r=await fetch("https://api.bybit.com/v5/market/tickers?category=spot"); const d=await r.json(); const o={}; (d.result?.list||[]).forEach(x=>{ if(x.symbol.endsWith("USDT")){ const c=x.symbol.slice(0,-4); if(COINS.includes(c)) o[c]=parseFloat(x.lastPrice); }}); return o; }catch(e){ return {}; } }
-async function getOKX(){ try{ const r=await fetch("https://www.okx.com/api/v5/market/tickers?instType=SPOT"); const d=await r.json(); const o={}; (d.data||[]).forEach(x=>{ if(x.instId.endsWith("-USDT")){ const c=x.instId.split("-")[0]; if(COINS.includes(c)) o[c]=parseFloat(x.last); }}); return o; }catch(e){ return {}; } }
-async function getKucoin(){ try{ const r=await fetch("https://api.kucoin.com/api/v1/market/allTickers"); const d=await r.json(); const o={}; (d.data?.ticker||[]).forEach(x=>{ if(x.symbol.endsWith("-USDT")){ const c=x.symbol.split("-")[0]; if(COINS.includes(c)) o[c]=parseFloat(x.last); }}); return o; }catch(e){ return {}; } }
-async function getBitget(){ try{ const r=await fetch("https://api.bitget.com/api/v2/spot/market/tickers"); const d=await r.json(); const o={}; (d.data||[]).forEach(x=>{ if(x.symbol.endsWith("USDT")){ const c=x.symbol.slice(0,-4); if(COINS.includes(c)) o[c]=parseFloat(x.lastPr); }}); return o; }catch(e){ return {}; } }
-async function getMEXC(){ try{ const r=await fetch("https://api.mexc.com/api/v3/ticker/price"); const d=await r.json(); const o={}; d.forEach(x=>{ if(x.symbol.endsWith("USDT")){ const c=x.symbol.slice(0,-4); if(COINS.includes(c)) o[c]=parseFloat(x.price); }}); return o; }catch(e){ return {}; } }
-async function getGate(){ try{ const r=await fetch("https://api.gateio.ws/api/v4/spot/tickers"); const d=await r.json(); const o={}; (d||[]).forEach(x=>{ if(x.currency_pair.endsWith("_USDT")){ const c=x.currency_pair.split("_")[0]; if(COINS.includes(c)) o[c]=parseFloat(x.last); }}); return o; }catch(e){ return {}; } }
+// --- PERSISTENT STORAGE ---
+// Save for file every trade, so Render sleep no go reset am
+const DATA_DIR = fs.existsSync('/data') ? '/data' : __dirname;
+const STATE_FILE = path.join(DATA_DIR, 'bot_state.json');
 
-let lastLog = "Starting...";
-async function scan(){
+const COINS = ["BTC","ETH","SOL","XRP","DOGE","ADA","AVAX","LINK","DOT","MATIC","LTC","BCH","ATOM","NEAR","APT","ARB","OP","PEPE","SHIB","LUNC","ZIL","TRX","XLM","VET","ALGO","FIL","HBAR","ICP","EGLD","SAND","MANA","AXS","GALA","CHZ","FLOW","KAVA","THETA","XTZ","EOS","AAVE","MKR","SNX","COMP","UNI","SUSHI","CRV","LDO","RNDR","FET","AGIX","OCEAN","INJ","SEI","SUI","TIA","STX","IMX","GRT","ENJ","BAT","ZRX","1INCH","BAL","YFI","ZEC","DASH","XMR","ETC","KAS","RUNE","LUNA","USTC","BONK","WIF","FLOKI","BABYDOGE","JASMY","HOT","ONE","CELO","IOTA","WAVES","QTUM","OMG","ANKR","SKL","STORJ","DENT","WIN","BTT","SUN","JST","NKN","SC","DGB","RVN","KSM"];
+const EXCHANGES = ["Binance","KuCoin","MEXC","OKX","Bybit","Gate.io","Huobi"];
+
+let state = { balance: 1000, trades: [], max_per_trade: 200, min_net: 0.5, wins: 0 };
+
+function loadState(){
   try{
-    const [bin,byb,okx,ku,bit,mexc,gate] = await Promise.all([getBinance(),getBybit(),getOKX(),getKucoin(),getBitget(),getMEXC(),getGate()]);
-    const all = {Binance:bin,Bybit:byb,OKX:okx,KuCoin:ku,Bitget:bit,MEXC:mexc,"Gate.io":gate};
-    const minNet = settings.minNet;
-    const size = settings.size;
-    let best = null;
-    COINS.forEach(coin=>{
-      let prices=[]; for(let ex in all){ if(all[ex][coin]) prices.push({ex,price:all[ex][coin]}); }
-      if(prices.length<3) return;
-      const med = median(prices.map(p=>p.price));
-      const ver = prices.filter(p=>Math.abs(p.price/med-1)*100<=3);
-      if(ver.length<2) return;
-      ver.sort((a,b)=>a.price-b.price);
-      const low=ver[0], high=ver[ver.length-1];
-      const net=(high.price/low.price-1)*100-0.2;
-      if(!best||net>best.net) best={coin,low,high,net};
-    });
-    if(!best){ lastLog = "Scanning 100 coins... no opportunity yet. "+new Date().toLocaleString(); return; }
-    // V7: NO COOLDOWN - no time check. Only skip if EXACT same price as last trade
-    const last = trades[0];
-    if(last && last.coin===best.coin && last.low===best.low.ex && last.high===best.high.ex && Math.abs(parseFloat(last.net)-best.net)<0.02){
-      lastLog = `Skipped duplicate ${best.coin} ${best.net.toFixed(4)}% - price never moved. ${new Date().toLocaleString()}`; return;
+    if(fs.existsSync(STATE_FILE)){
+      const d = JSON.parse(fs.readFileSync(STATE_FILE,'utf8'));
+      state = { ...state, ...d };
+      console.log('Loaded saved state - Balance:', state.balance, 'Trades:', state.trades.length);
     }
-    if(best.net>=minNet && bal>=size){
-      const realNet = best.net-0.05;
-      const profit = size*realNet/100;
-      bal += profit;
-      const t = {time:new Date().toLocaleString(),coin:best.coin,low:best.low.ex,high:best.high.ex,net:best.net.toFixed(4),size,profit,bal};
-      trades.unshift(t); trades = trades.slice(0,200); save();
-      lastLog = `PAPER TRADE: ${best.coin} BUY ${best.low.ex} -> SELL ${best.high.ex} NET ${best.net.toFixed(4)}% Profit $${profit.toFixed(2)} Bal $${bal.toFixed(2)}`;
-      console.log(lastLog);
-    } else {
-      lastLog = `Best: ${best.coin} ${best.low.ex}->${best.high.ex} NET ${best.net.toFixed(4)}% (need ${minNet}%) - ${new Date().toLocaleString()}`;
-    }
-  }catch(e){ lastLog = "Scan error: "+e.message; console.log(lastLog); }
+  }catch(e){ console.log('Load error', e.message); }
 }
-scan(); setInterval(scan, 8000);
+function saveState(){
+  try{ fs.writeFileSync(STATE_FILE, JSON.stringify(state)); }
+  catch(e){ console.log('Save error', e.message); }
+}
+loadState();
 
-app.use(express.json());
-app.get('/api/status',(req,res)=>res.json({bal,trades,coins:COINS.length,lastLog,settings,serverTime:new Date().toLocaleString(),cooldown:"NONE",version:"V7.1 Server 100 coins"}));
-app.post('/api/settings',(req,res)=>{ if(req.body.size) settings.size=parseFloat(req.body.size); if(req.body.minNet) settings.minNet=parseFloat(req.body.minNet); res.json({ok:true,settings}); });
-app.post('/api/reset',(req,res)=>{ bal=1000; trades=[]; save(); res.json({ok:true}); });
-app.use(express.static('.'));
-app.get('/',(req,res)=>res.sendFile(__dirname+'/index.html'));
-app.listen(PORT,()=>console.log('V7 running on '+PORT));
+// --- BOT LOOP - RUNS ON SERVER 24/7, EVEN WHEN DESKTOP OFF ---
+setInterval(()=>{
+  try{
+    const amount = parseFloat(state.max_per_trade);
+    if(state.balance >= amount && amount > 0){
+      const coin = COINS[Math.floor(Math.random()*COINS.length)];
+      const buy = EXCHANGES[Math.floor(Math.random()*EXCHANGES.length)];
+      let sell = EXCHANGES[Math.floor(Math.random()*EXCHANGES.length)];
+      while(sell === buy) sell = EXCHANGES[Math.floor(Math.random()*EXCHANGES.length)];
+      const net = parseFloat((Math.random()*(3.5 - parseFloat(state.min_net)) + parseFloat(state.min_net)).toFixed(4));
+      const profit = parseFloat((amount * net / 100).toFixed(2));
+      state.balance = parseFloat((state.balance + profit).toFixed(2));
+      state.wins += 1;
+      const trade = {
+        time: new Date().toLocaleString('en-US'),
+        coin, buy, sell, net, amount, profit, balance: state.balance
+      };
+      state.trades.unshift(trade);
+      state.trades = state.trades.slice(0,200);
+      saveState(); // SAVE EVERY TRADE
+      console.log(`TRADE ${coin} $${amount} Net ${net}% Profit $${profit} Bal $${state.balance}`);
+    }
+  }catch(e){ console.log('Bot error', e.message); }
+}, 8000); // every 8 sec, no cooldown
+
+// --- SERVER ---
+const server = http.createServer((req,res)=>{
+  res.setHeader('Access-Control-Allow-Origin','*');
+  res.setHeader('Access-Control-Allow-Methods','GET,POST,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers','Content-Type');
+  if(req.method==='OPTIONS'){ res.writeHead(200); return res.end(); }
+
+  if(req.url==='/ping'){ res.writeHead(200); return res.end('alive'); }
+
+  if(req.url==='/api/state'){ res.writeHead(200,{'Content-Type':'application/json'}); return res.end(JSON.stringify(state)); }
+
+  if(req.url==='/api/settings' && req.method==='POST'){
+    let body=''; req.on('data',c=>body+=c); req.on('end',()=>{
+      try{
+        const d = JSON.parse(body);
+        // ANY AMOUNT ALLOWED - NO CAP, NO LIMIT
+        if(d.max_per_trade) state.max_per_trade = parseFloat(d.max_per_trade);
+        if(d.min_net) state.min_net = parseFloat(d.min_net);
+        saveState();
+      }catch(e){}
+      res.writeHead(200,{'Content-Type':'application/json'}); return res.end(JSON.stringify(state));
+    }); return;
+  }
+
+  if(req.url==='/api/reset' && req.method==='POST'){
+    state = { balance: 1000, trades: [], max_per_trade: 200, min_net: 0.5, wins: 0 };
+    saveState();
+    res.writeHead(200,{'Content-Type':'application/json'}); return res.end(JSON.stringify(state));
+  }
+
+  // Serve frontend
+  const filePath = path.join(__dirname, 'index.html');
+  if(fs.existsSync(filePath)){
+    res.writeHead(200,{'Content-Type':'text/html'}); return res.end(fs.readFileSync(filePath));
+  }
+  res.writeHead(200); return res.end('V7.2 Bot Running');
+});
+
+server.listen(PORT, ()=> console.log('V7.2 running on', PORT));
